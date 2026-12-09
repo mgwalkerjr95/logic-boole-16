@@ -184,7 +184,9 @@ class FakeBus:
     more is passed on after it).
     leave_running(): a capture that another program started and did not end.
     firmware_version and versions (of the FPGA's designs): what the board says it runs, which loading the
-    firmware or a design sets to what this software comes with."""
+    firmware or a design sets to what this software comes with.
+    mark: what the firmware read off the board to tell its revision (request BB; 0 is V1.0.0, 1 is V1.0.1), which
+    it gives from version 3 on.  The stand-in is a V1.0.0 board.  None: it does not answer the request."""
 
     def __init__(self, stage="boot", instant=False, overflow_at=None, access=True, serial="5354414E442D494E"):
         self.stage, self.instant, self.overflow_at, self.access = stage, instant, overflow_at, access
@@ -199,15 +201,23 @@ class FakeBus:
         self.fail, self.leave_after, self.read_fails_after = {}, None, None
         self.firmware_version = B.FIRMWARE_VERSION
         self.versions = dict(B.DESIGN_VERSIONS)
+        self.mark = 0
         self._start_firmware()
 
     # ---- what usb.py offers ----
 
-    def open_device(self, vid, pid, wait=0.0):
-        want = {B.PID_BOOT: "boot", B.PID_FIRMWARE: "firmware"}.get(pid)
-        if vid != B.VID or want != self.stage or not self.access:
+    def open_device(self, ids, wait=0.0):
+        if self.usb_id() not in ids or not self.access:
             return None
-        return FakeDevice(self, want)
+        return FakeDevice(self, self.stage)
+
+    def usb_id(self):
+        """The (vendor, product) ID the board has on USB now, or None."""
+        if self.stage == "boot":
+            return B.IDS_BOOT[0]
+        if self.stage == "firmware":
+            return B.IDS_FIRMWARE[0]
+        return None
 
     def listed(self, ids):
         return self.stage != "none" and not self.access
@@ -325,6 +335,8 @@ class FakeBus:
             return self.status()[:n]
         if code == 0xB9:
             return struct.pack("<IHHHHBBH", 0, 0, 0, 0, 0, 0, 3, 0)[:n]
+        if code == B.ASK_MARK and self.firmware_version >= B.MARKED_FROM and self.mark is not None:
+            return bytes((self.mark, 0, 0, 0))[:n]
         if code == 0xD1 and self.fpga:
             return self.registers()[value:value + n]
         return None

@@ -12,6 +12,7 @@
     logicboole capture --fast A0-A3 -t 10ms FILE    four inputs at 750 MS/s (or a pod, "--fast A", at 375 MS/s)
     logicboole threshold A [B]          sets the thresholds, in volts
     logicboole inputs                   the 16 inputs as they are now
+    logicboole board [REVISION]         which revision the board is taken for; with one (V1.0.1), sets it by hand
     logicboole selftest                 checks the path from the FPGA to the computer with its test pattern
                                         (selftest --fast: with the fast design)
     logicboole show FILE                what a saved capture (.lb16 or .sr) holds
@@ -29,7 +30,7 @@
 
 A board that has just been plugged in is loaded by whichever command needs it first.  "logicboole COMMAND -h"
 lists a command's options; --fake before the command uses a stand-in for the board; --json makes info, inputs,
-threshold, capture, show, measure, find, detect, plot, decode and decoders print JSON for a program to read.
+threshold, board, capture, show, measure, find, detect, plot, decode and decoders print JSON for a program to read.
 """
 import argparse
 import json
@@ -229,6 +230,12 @@ def parser():
     c.add_argument("--json", action="store_true")
 
     c = command("inputs", "the 16 inputs as they are now")
+    c.add_argument("--json", action="store_true")
+
+    c = command("board", "which revision the connected board is taken for, and where that comes from; with a "
+                         "REVISION, sets it by hand for this board, on this computer, from now on")
+    c.add_argument("revision", nargs="?", metavar="REVISION", help="%s, or \"auto\" to forget what was set by "
+                   "hand and take what the board says again" % ", ".join(B.REVISIONS))
     c.add_argument("--json", action="store_true")
 
     c = command("selftest", "checks the path from the FPGA to the computer with the FPGA's test pattern")
@@ -462,7 +469,8 @@ def run(args):
         if "serial" in found:
             print("  serial number %s" % found["serial"])
         if found["state"] == "ready":
-            print("  board %s: thresholds from %g V to %g V" % ((found["revision"],) + tuple(found["threshold_range"])))
+            print("  board %s (%s): thresholds from %g V to %g V"
+                  % ((found["revision"], B.REVISION_FROM[found["revision_from"]]) + tuple(found["threshold_range"])))
             print("  thresholds: pod A %.2f V, pod B %.2f V" % (found["threshold_a"], found["threshold_b"]))
             print("  inputs now: %s" % levels(found["inputs"]))
         elif found["state"] in ("boot", "unconfigured"):
@@ -472,6 +480,9 @@ def run(args):
     if cmd == "load":
         B.connect(backend=backend, log=print, firmware=args.firmware, gateware=args.gateware, reload=True).close()
         return 0
+
+    if cmd == "board":
+        return board_revision(backend, args, say)
 
     if cmd == "capture":
         if args.test is not None:           # "--test x.sr": a file, not the pattern's shift
@@ -501,7 +512,7 @@ def run(args):
     with B.connect(backend=backend, log=say) as board:
         if cmd == "unload":
             board.unload()
-            boot = backend.open_device(B.VID, B.PID_BOOT, wait=5)       # it is back on USB within about a second
+            boot = backend.open_device(B.IDS_BOOT, wait=5)   # it is back on USB within about a second
             if boot is None:
                 raise B.BoardError("The board did not return to its boot loader: unplug it and plug it in again.")
             boot.close()
@@ -521,6 +532,37 @@ def run(args):
             return 0 if ok else 1
         elif cmd == "capture":
             return capture(board, args)
+    return 0
+
+
+def board_revision(backend, args, say):
+    """"logicboole board": the revision the connected board is taken for; with a name, sets it by hand for this
+    board (kept by its serial number, B.save_revision()), and "auto" forgets that.  A change of revision changes
+    what the duty cycles in the FPGA mean, so the thresholds are then set to where a loaded board starts."""
+    name = args.revision
+    if name is not None and name.strip().lower() != "auto":
+        B.revision_of(name)                 # a name that is not a revision fails before the board is touched
+    with B.connect(backend=backend, log=say) as board:
+        serial, before = board.dev.serial(), board.revision
+    if name is not None:
+        B.save_revision(serial, None if name.strip().lower() == "auto" else name)
+    with B.connect(backend=backend, log=say) as board:
+        if board.revision is not before:
+            board.set_thresholds(B.START_THRESHOLD, B.START_THRESHOLD)
+        rev, where = board.revision, board.revision_from
+        a, b = board.thresholds()
+    if args.json:
+        out = dict(rev.about(), revision_from=where, threshold_a=round(a, 3), threshold_b=round(b, 3))
+        if serial:
+            out["serial"] = serial
+        print(json.dumps(out, indent=1))
+        return 0
+    print("Board %s%s (%s): thresholds from %g V to %g V."
+          % (rev.name, ", serial number %s" % serial if serial else "", B.REVISION_FROM[where], rev.low, rev.high))
+    if rev is not before:
+        print("It was taken for %s: the thresholds are now set again, to %.2f V and %.2f V." % (before.name, a, b))
+    if name is not None and where in ("given", "environment"):
+        print("%s in the environment names the revision for this program, whatever is set here." % B.BOARD_ENV)
     return 0
 
 

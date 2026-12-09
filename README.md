@@ -280,7 +280,7 @@ under the host software's:
 - `software/logicboole/data/gateware.bin` is the FPGA design, built from `gateware/`: CERN-OHL-S v2.
 - **The firmware image is not in this repository.** It is built from `firmware/firmware.c` with Infineon's EZ-USB
   FX3 SDK and also holds code of the SDK's libraries, which is Infineon's and stays under the license of
-  Infineon's SDK. It is a file of the [firmware-2 release](https://github.com/mgwalkerjr95/logic-boole-16/releases/tag/firmware-2), for use on a Logic Boole 16; the host software
+  Infineon's SDK. It is a file of the [firmware-3 release](https://github.com/mgwalkerjr95/logic-boole-16/releases/tag/firmware-3), for use on a Logic Boole 16; the host software
   downloads it from there once. [firmware/README.md](firmware/README.md) says how to build it yourself.
 
 The fonts in `boards/v1.0.0/docs/datasheet/fonts/` are other people's work, each under the SIL Open Font License:

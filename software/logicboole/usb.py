@@ -104,18 +104,19 @@ def library():
     return u
 
 
-def open_device(vid, pid, wait=0.0):
-    """The device with these IDs as a Device, or None if it is not on USB (or this user may not open it).
-    wait: how many seconds to keep looking."""
+def open_device(ids, wait=0.0):
+    """A device with one of these (vendor, product) IDs as a Device, or None if none is on USB (or this user may
+    not open it).  wait: how many seconds to keep looking."""
     u = library()
     ctx = ctypes.c_void_p()
     if u.libusb_init(ctypes.byref(ctx)):
         raise UsbError("libusb did not start")
     end = time.monotonic() + wait
     while True:
-        handle = u.libusb_open_device_with_vid_pid(ctx, vid, pid)
-        if handle:
-            return Device(u, ctx, handle)
+        for vid, pid in ids:
+            handle = u.libusb_open_device_with_vid_pid(ctx, vid, pid)
+            if handle:
+                return Device(u, ctx, handle)
         if time.monotonic() >= end:
             u.libusb_exit(ctx)
             return None

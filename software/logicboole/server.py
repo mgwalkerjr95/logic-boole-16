@@ -304,14 +304,17 @@ class App:
     def check_thresholds(self, *wanted):
         """Refuses thresholds the board cannot take (BoardError), before a capture is started for them.  The
         scale is the connected board's revision's.  While the board is busy nothing is checked: the capture will
-        be refused anyway, and the board is left alone."""
+        be refused anyway, and the board is left alone.  Nor while its revision is not known (it has not been
+        loaded yet): the capture itself then refuses a threshold the board cannot take."""
         if all(v is None for v in wanted) or self.loading or self.job["state"] == "running":
             return
         try:
             found = B.look(self.backend)
         except (B.BoardError, usb.UsbError):
             found = {}
-        revision = B.revision_of(found.get("revision"))
+        if "revision" not in found:
+            return
+        revision = B.revision_of(found["revision"])
         for v in wanted:
             if v is not None:
                 revision.check(v)           # within what the board is made for, with the reason if not

@@ -6,6 +6,7 @@
 The stand-in board (logicboole/fake.py) answers the USB requests as the firmware and the FPGA's design do, and
 codes its samples by a route of its own, so what is compared here was worked out twice.
 """
+import atexit
 import base64
 import contextlib
 import ctypes
@@ -44,6 +45,19 @@ from logicboole.selftest import selftest, selftest_fast     # noqa: E402
 # A revision made up for the tests, beside the real ones: a scale on which a design's starting duty cycle (2048)
 # is not START_THRESHOLD, so that setting the thresholds after a load is checked too
 MADE_UP = B.Revision("VTEST", 0.4, 0.3, 5.0)
+
+# The revisions set by hand on this computer ("logicboole board") and LOGICBOOLE_BOARD are not the tests': they
+# keep theirs in a folder of their own, and so do the programs they start
+SETTINGS = tempfile.mkdtemp(prefix="logicboole-tests-")
+os.environ["LOGICBOOLE_CONFIG"] = SETTINGS
+os.environ.pop(B.BOARD_ENV, None)
+atexit.register(shutil.rmtree, SETTINGS, True)
+
+
+def forget_settings():
+    """Removes what a test set by hand."""
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(B.settings_file())
 
 
 class SlowClock:
@@ -565,6 +579,7 @@ class Revisions(unittest.TestCase):
         patched = unittest.mock.patch.dict(B.REVISIONS, {MADE_UP.name: MADE_UP})
         patched.start()
         self.addCleanup(patched.stop)
+        self.addCleanup(forget_settings)
 
     def test_volts_and_duty_cycles(self):
         for name, rev in B.REVISIONS.items():
@@ -578,6 +593,112 @@ class Revisions(unittest.TestCase):
                         rev.duty_for(v)
         self.assertEqual(B.REVISIONS["V1.0.0"].duty_for(B.START_THRESHOLD), 2048)    # where its designs start
         self.assertNotEqual(MADE_UP.duty_for(B.START_THRESHOLD), 2048)
+
+    def test_v1_0_1(self):
+        old, new = B.REVISIONS["V1.0.0"], B.REVISIONS["V1.0.1"]
+        self.assertEqual((new.low, new.high, new.mark, old.mark), (0.3, 6.0, 1, 0))
+        self.assertAlmostEqual(new.full_scale, 2.495 * 0.5 * 1081 / 215, places=9)      # 6.2723 V
+        self.assertAlmostEqual(new.step, 0.0015313, places=6)
+        self.assertEqual((new.duty_for(1.65), new.duty_for(6.0), new.duty_for(0.3)), (1077, 3918, 196))
+        self.assertAlmostEqual(new.volts(2048), 3.1362, places=4)       # where a design starts: not 1.56 V
+        for duty in (196, 1077, 2048, 3918):                            # the same setting, twice the voltage
+            self.assertAlmostEqual(new.volts(duty) / old.volts(duty), 0.5 / 0.2494, places=9)
+        self.assertEqual(new.about(), {"revision": "V1.0.1", "threshold_range": [0.3, 6.0], "threshold_step": 0.001531})
+        with self.assertRaisesRegex(B.BoardError, "A threshold of 6.1 V is outside what the board takes, 0.3 V to 6 V"):
+            new.check(6.1)
+        self.assertEqual(new.check(5.0), 3265)
+
+    def which(self, bus, **more):
+        with B.connect(backend=bus, **more) as board:
+            return board.revision.name, board.revision_from
+
+    @unittest.mock.patch.object(B, "FIRMWARE_VERSION", 2)                  # (a firmware that does not read the mark)
+    def test_which_revision_a_board_is(self):
+        bus, said = fake.FakeBus(instant=True), []
+        asked = []
+        answer = bus.request_in
+        bus.request_in = lambda code, value, n: (asked.append(code), answer(code, value, n))[1]
+        self.assertEqual(self.which(bus), ("V1.0.0", "default"))           # firmware 2 does not say ...
+        self.assertNotIn(B.ASK_MARK, asked)                                 # ... and is not asked
+        self.assertEqual(B.look(bus)["revision_from"], "default")
+        self.assertEqual(self.which(bus, revision="V1.0.1"), ("V1.0.1", "given"))
+        # named in the environment, for every board
+        with unittest.mock.patch.dict(os.environ, {B.BOARD_ENV: " v1.0.1 "}):
+            self.assertEqual(self.which(bus), ("V1.0.1", "environment"))
+            found = B.look(bus)
+            self.assertEqual((found["revision"], found["revision_from"], found["threshold_range"]),
+                             ("V1.0.1", "environment", [0.3, 6.0]))
+            self.assertEqual(self.which(bus, revision="V1.0.0"), ("V1.0.0", "given"))
+        with unittest.mock.patch.dict(os.environ, {B.BOARD_ENV: "V2"}):
+            with self.assertRaisesRegex(B.BoardError, r"V2 is not a revision of the board this software knows: "
+                                                      r"V1.0.0, V1.0.1, VTEST.  \(LOGICBOOLE_BOARD in the "
+                                                      r"environment names it.\)"):
+                B.connect(backend=bus)
+        # set by hand for this board, by its serial number
+        self.assertIs(B.save_revision(bus.serial, "1.0.1"), B.REVISIONS["V1.0.1"])
+        with open(B.settings_file()) as f:
+            self.assertEqual(json.load(f), {"boards": {bus.serial: "V1.0.1"}})
+        self.assertEqual(self.which(bus), ("V1.0.1", "setting"))
+        other = fake.FakeBus(instant=True, serial="0000000000000001")       # another board is not this one
+        self.assertEqual(self.which(other), ("V1.0.0", "default"))
+        with unittest.mock.patch.dict(os.environ, {B.BOARD_ENV: "V1.0.0"}):
+            self.assertEqual(self.which(bus), ("V1.0.0", "environment"))
+        self.assertIsNone(B.save_revision(bus.serial))                       # forgotten
+        self.assertEqual(self.which(bus), ("V1.0.0", "default"))
+        with self.assertRaisesRegex(B.BoardError, "V9 is not a revision"):
+            B.save_revision(bus.serial, "V9")
+        with self.assertRaisesRegex(B.BoardError, "gives no serial number, so a revision cannot be kept for it: "
+                                                  "set LOGICBOOLE_BOARD in the environment"):
+            B.save_revision(None, "V1.0.1")
+        self.assertFalse(os.path.exists(B.settings_file()) and B.saved_revisions())
+
+    def test_the_firmware_says_which_revision(self):
+        with unittest.mock.patch.object(B, "FIRMWARE_VERSION", 3):          # (a firmware that reads the mark)
+            bus, said = fake.FakeBus(instant=True), []
+            for mark, want in ((0, ("V1.0.0", "board")), (1, ("V1.0.1", "board")), (None, ("V1.0.0", "default")),
+                               (B.NOT_READ, ("V1.0.0", "default"))):
+                bus.mark = mark
+                with self.subTest(mark=mark):
+                    self.assertEqual(self.which(bus), want)
+                    found = B.look(bus)
+                    self.assertEqual((found["revision"], found["revision_from"]), want)
+            bus.mark = 7                                                     # a board made after this software
+            with self.assertRaisesRegex(B.BoardError, "of a revision this software does not know \\(its mark is 7\\): "
+                                                      "upgrade the software"):
+                B.connect(backend=bus)
+            with unittest.mock.patch.dict(os.environ, {B.BOARD_ENV: "V1.0.1"}):
+                self.assertEqual(self.which(bus), ("V1.0.1", "environment"))
+            # what was set by hand counts before the board's own word, and the log says so
+            bus.mark = 1
+            B.save_revision(bus.serial, "V1.0.0")
+            self.assertEqual(self.which(bus, log=said.append), ("V1.0.0", "setting"))
+            self.assertIn("This board says it is V1.0.1; it is taken for V1.0.0, as set with \"logicboole board\" "
+                          "(\"logicboole board auto\" forgets that).", said)
+            B.save_revision(bus.serial, "V1.0.1")
+            del said[:]
+            self.assertEqual(self.which(bus, log=said.append), ("V1.0.1", "setting"))
+            self.assertEqual([line for line in said if "This board says" in line], [])
+            # a board on V1.0.1's scale: 5 V can be set, and the duty cycle is V1.0.1's
+            with B.connect(backend=bus) as board:
+                board.set_thresholds(5.0, 1.65)
+                self.assertEqual(struct.unpack("<HH", bus.reg[0x0C:0x10]), (3265, 1077))
+                with self.assertRaisesRegex(B.BoardError, "0.3 V to 6 V"):
+                    board.set_thresholds(6.5)
+
+    def test_settings_that_cannot_be_read(self):
+        bus = fake.FakeBus(instant=True)
+        for text in ("not json", "[]", "{\"boards\": 5}", "{\"boards\": {\"a\": 1}}"):
+            with self.subTest(text):
+                with open(B.settings_file(), "w") as f:
+                    f.write(text)
+                with self.assertRaisesRegex(B.BoardError, "boards.json, which keeps the boards' revisions set by "
+                                                          "hand, cannot be read"):
+                    B.connect(backend=bus)
+        with open(B.settings_file(), "w") as f:
+            json.dump({"boards": {bus.serial: "V7.7.7"}}, f)
+        with self.assertRaisesRegex(B.BoardError, "V7.7.7 is not a revision of the board this software knows.*"
+                                                  "boards.json names it for board %s" % bus.serial):
+            B.connect(backend=bus)
 
     def test_names(self):
         self.assertIs(B.revision_of(), B.REVISIONS[B.DEFAULT_REVISION])
@@ -649,7 +770,7 @@ class TheBoard(unittest.TestCase):
         board = B.connect(backend=bus, log=log.append)
         self.assertEqual(len(log), 2)
         found = B.look(bus)
-        self.assertEqual((found["state"], found["firmware"], found["design"], found["threshold_a"]), ("ready", 2, 5, 1.564))
+        self.assertEqual((found["state"], found["firmware"], found["design"], found["threshold_a"]), ("ready", 3, 5, 1.564))
         self.assertEqual(found["serial"], "5354414E442D494E")       # the stand-in's
         # every section of the image went to the address it names, and was read back
         sections, entry = B.parse_image(fake.IMAGE)
@@ -689,7 +810,7 @@ class TheBoard(unittest.TestCase):
             self.assertEqual(B.firmware_image(log.append, no_connection), path)     # kept: nothing is asked for
             with open(path, "wb") as f:                     # the kept file has become something else
                 f.write(image[:-1])
-            with self.assertRaisesRegex(B.BoardError, "is not firmware version 2 as this software knows it"):
+            with self.assertRaisesRegex(B.BoardError, "is not firmware version 3 as this software knows it"):
                 B.firmware_image(None, download)
             os.remove(path)
             with self.assertRaisesRegex(B.BoardError, "nothing was kept"):          # something else arrives
@@ -837,7 +958,7 @@ class TheBoard(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(cli.main(["--fake", "check"]), 0)
         lines = out.getvalue().splitlines()
-        self.assertIn("Loaded: firmware version 2, FPGA design version 5, serial number 5354414E442D494E.", lines)
+        self.assertIn("Loaded: firmware version 3, FPGA design version 5, serial number 5354414E442D494E.", lines)
         self.assertEqual(len([line for line in lines if line.endswith("every word right.")]), 2)
         self.assertEqual(lines[-1], 'The board is ready.  "logicboole" opens the app.')
         for bus, says in ((fake.FakeBus(stage="none"), "The board: not on USB."),
@@ -864,7 +985,7 @@ class TheBoard(unittest.TestCase):
         self.assertEqual(B.look(bus)["state"], "boot")
         B.connect(backend=bus, log=lambda line: None).close()
         opens = bus.open_device                                     # a board that does not come back
-        bus.open_device = lambda vid, pid, wait=0.0: None if pid == B.PID_BOOT else opens(vid, pid, wait)
+        bus.open_device = lambda ids, wait=0.0: None if ids == B.IDS_BOOT else opens(ids, wait)
         err = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
                 unittest.mock.patch.object(fake, "FakeBus", lambda: bus):
@@ -1132,7 +1253,7 @@ class TheBoard(unittest.TestCase):
         lines = []
         with B.connect(backend=bus, log=lines.append) as board:
             self.assertEqual(board.status()["version"], B.FIRMWARE_VERSION)
-        self.assertEqual(lines[0], "The board runs firmware version 1; this software comes with version 2: loading it.")
+        self.assertEqual(lines[0], "The board runs firmware version 1; this software comes with version 3: loading it.")
         firmware = len([r for r in bus.requests if r[0] == 0xB7])
         bus.versions["standard"] = 4
         lines = []
@@ -1384,6 +1505,28 @@ class TheApp(unittest.TestCase):
     def test_the_board_says_its_revision_and_range(self):
         s = self.wait(lambda s: s["board"]["state"] == "ready")
         self.assertEqual((s["board"]["revision"], s["board"]["threshold_range"]), ("V1.0.0", [0.3, 3.0]))
+        self.assertEqual(s["board"]["revision_from"], "board")
+
+    def test_a_v1_0_1_board_takes_thresholds_to_6_volts(self):
+        self.wait(lambda s: s["board"]["state"] == "ready")
+        self.assertEqual(self.post("/api/capture?rate=1000000&seconds=0.01&a=5")[0], 400)      # V1.0.0: refused
+        with unittest.mock.patch.dict(os.environ, {B.BOARD_ENV: "V1.0.1"}):
+            s = json.loads(self.get("/api/status"))["board"]
+            self.assertEqual((s["revision"], s["revision_from"], s["threshold_range"]),
+                             ("V1.0.1", "environment", [0.3, 6.0]))
+            code, said = self.post("/api/capture?rate=1000000&seconds=0.01&a=6.5")
+            self.assertEqual(code, 400)
+            self.assertIn("outside what the board takes, 0.3 V to 6 V", said["error"])
+            self.assertEqual(self.post("/api/capture?rate=1000000&seconds=0.01&a=5&b=1.65")[0], 202)
+            c = self.wait(lambda s: s["capture"]["state"] != "running")["capture"]
+            self.assertEqual((c["state"], [round(v, 2) for v in c["thresholds"]]), ("done", [5.0, 1.65]))
+
+    def test_thresholds_are_not_checked_before_the_revision_is_known(self):
+        self.wait(lambda s: s["board"]["state"] == "ready")
+        with unittest.mock.patch.object(B, "look", lambda backend: {"state": "boot", "text": ""}):
+            self.app.check_thresholds(5.0, None)                 # not refused as if the board were V1.0.0
+        with self.assertRaisesRegex(B.BoardError, "0.3 V to 3 V"):
+            self.app.check_thresholds(5.0, None)
 
     def test_only_requests_that_name_this_computer(self):
         # a page elsewhere that points a name of its own at this computer (DNS rebinding) is refused
@@ -2336,8 +2479,54 @@ class TheCommandLine(unittest.TestCase):
         B.connect(backend=bus).close()                  # loaded, as by an earlier command
         with unittest.mock.patch.object(fake, "FakeBus", lambda: bus):
             code, out, err = self.run_it("info")
-            self.assertIn("  board V1.0.0: thresholds from 0.3 V to 3 V\n", out)
-            self.assertEqual(json.loads(self.run_it("info", "--json")[1])["threshold_range"], [0.3, 3.0])
+            self.assertIn("  board V1.0.0 (read from the board): thresholds from 0.3 V to 3 V\n", out)
+            found = json.loads(self.run_it("info", "--json")[1])
+            self.assertEqual((found["threshold_range"], found["revision_from"]), ([0.3, 3.0], "board"))
+
+    def test_the_revision_set_by_hand(self):
+        self.addCleanup(forget_settings)
+        bus = fake.FakeBus(instant=True)
+        duties = lambda: struct.unpack("<HH", bus.reg[0x0C:0x10])          # noqa: E731
+        with unittest.mock.patch.object(fake, "FakeBus", lambda: bus):
+            code, out, err = self.run_it("board")
+            self.assertEqual((code, out), (0, "Board V1.0.0, serial number %s (read from the board): "
+                                              "thresholds from 0.3 V to 3 V.\n" % bus.serial))
+            self.assertEqual(self.run_it("threshold", "5")[0], 1)           # V1.0.0 does not take 5 V
+            self.assertEqual(duties(), (2048, 2048))
+            code, out, err = self.run_it("board", "v1.0.1")
+            self.assertEqual((code, out), (0, "Board V1.0.1, serial number %s (set with \"logicboole board\"): "
+                                              "thresholds from 0.3 V to 6 V.\nIt was taken for V1.0.0: the thresholds "
+                                              "are now set again, to 1.56 V and 1.56 V.\n" % bus.serial))
+            self.assertEqual(duties(), (1021, 1021))                         # 1.564 V on V1.0.1's scale
+            code, out, err = self.run_it("threshold", "5", "1.65")
+            self.assertEqual((code, out), (0, "pod A 5.000 V, pod B 1.649 V\n"))
+            self.assertEqual(duties(), (3265, 1077))
+            self.assertIn("  board V1.0.1 (set with \"logicboole board\"): thresholds from 0.3 V to 6 V\n",
+                          self.run_it("info")[1])
+            self.assertIn("  thresholds: pod A 5.00 V, pod B 1.65 V\n", self.run_it("info")[1])
+            code, out, err = self.run_it("board", "--json")
+            self.assertEqual(json.loads(out), {"revision": "V1.0.1", "revision_from": "setting", "serial": bus.serial,
+                                               "threshold_range": [0.3, 6.0], "threshold_step": 0.001531,
+                                               "threshold_a": 5.0, "threshold_b": 1.649})
+            code, out, err = self.run_it("board", "V3")                      # refused before anything is changed
+            self.assertEqual((code, out), (1, ""))
+            self.assertIn("V3 is not a revision of the board this software knows: V1.0.0, V1.0.1", err)
+            self.assertEqual((B.saved_revisions(), duties()), ({bus.serial: "V1.0.1"}, (3265, 1077)))
+            with unittest.mock.patch.dict(os.environ, {B.BOARD_ENV: "V1.0.1"}):
+                code, out, err = self.run_it("board", "V1.0.0")
+                self.assertIn("LOGICBOOLE_BOARD in the environment names the revision for this program, whatever is "
+                              "set here.\n", out)
+                self.assertIn("Board V1.0.1, serial number %s (named by LOGICBOOLE_BOARD)" % bus.serial, out)
+                self.assertEqual(duties(), (3265, 1077))                     # nothing changed for this program
+            self.assertEqual(B.saved_revisions(), {bus.serial: "V1.0.0"})
+            code, out, err = self.run_it("board", "auto")
+            self.assertEqual(B.saved_revisions(), {})
+            self.assertIn("(read from the board): thresholds from 0.3 V to 3 V.\n", out)
+        bus = fake.FakeBus(instant=True, serial=None)                        # a chip that gives no serial number
+        with unittest.mock.patch.object(fake, "FakeBus", lambda: bus):
+            code, out, err = self.run_it("board", "V1.0.1")
+            self.assertEqual(code, 1)
+            self.assertIn("This board gives no serial number, so a revision cannot be kept for it", err)
 
     path = Decoders.path
 
@@ -2511,7 +2700,7 @@ class TheCommandLine(unittest.TestCase):
             code, out, err = self.run_it("check")
             self.assertEqual(code, 0, out + err)
             self.assertIn("\n" + B.STALE + "\n", out)
-            self.assertIn("\nThe board runs firmware version 1; this software comes with version 2: loading it.\n", out)
+            self.assertIn("\nThe board runs firmware version 1; this software comes with version 3: loading it.\n", out)
             self.assertNotIn("firmware: ", out)
             self.assertNotIn("FPGA: ", out)
             bus.leave_running()
@@ -3044,15 +3233,15 @@ class HeldBack(fake.FakeBus):
     let_through: at which try to open the firmware it is let through after all (the user said yes)."""
     let_through = None
 
-    def open_device(self, vid, pid, wait=0.0):
-        if pid == B.PID_FIRMWARE and self.stage == "firmware":
+    def open_device(self, ids, wait=0.0):
+        if ids == B.IDS_FIRMWARE and self.stage == "firmware":
             self.tries = getattr(self, "tries", 0) + 1
             if self.let_through is None or self.tries < self.let_through:
                 return None
-        return super().open_device(vid, pid, wait)
+        return super().open_device(ids, wait)
 
     def listed(self, ids):
-        return self.stage == "firmware" and (B.VID, B.PID_FIRMWARE) in ids
+        return self.stage == "firmware" and self.usb_id() in ids
 
 
 class Usb(unittest.TestCase):
@@ -3072,6 +3261,7 @@ class Usb(unittest.TestCase):
         two = '  +-o Hub@1  <class IOUSBHostDevice>\n  |   "idVendor" = 1204\n  | +-o Mouse@2  <class IOUSBHostDevice>\n  |     "idProduct" = 241\n'
         self.assertFalse(usb.in_ioreg(two, ((0x04B4, 0x00F1),)))
         self.assertFalse(usb.in_ioreg("", ((0x04B4, 0x00F1),)))
+        self.assertTrue(usb.in_ioreg(listing, B.IDS_FIRMWARE))
         for platform, text in (("darwin", B.HELD_BACK), ("linux", B.NO_ACCESS)):
             with unittest.mock.patch.object(B.sys, "platform", platform):
                 bus = HeldBack(instant=True)
@@ -3089,6 +3279,27 @@ class Usb(unittest.TestCase):
             self.assertEqual(B.look(bus)["state"], "ready")
         self.assertEqual(log[1], B.WAITING)
         self.assertEqual(len(log), 3)                   # the firmware, the wait, the FPGA
+
+    def test_the_firmware_is_found_under_its_id(self):
+        # firmware 2 and firmware 3 have the same ID on USB, the SDK examples'
+        for version, usb_id in ((2, (0x04B4, 0x00F1)), (3, (0x04B4, 0x00F1))):
+            with unittest.mock.patch.object(B, "FIRMWARE_VERSION", version):
+                bus = fake.FakeBus(instant=True)
+                self.assertEqual(bus.usb_id(), (0x04B4, 0x00F3))
+                self.assertEqual(B.look(bus)["state"], "boot")
+                with B.connect(backend=bus, log=lambda line: None) as board:
+                    self.assertEqual(board.status()["version"], version)
+                self.assertEqual(bus.usb_id(), usb_id)
+                self.assertEqual(B.look(bus)["state"], "ready")
+                self.assertIsNone(bus.open_device(B.IDS_BOOT))
+                self.assertIsNone(bus.open_device(tuple(i for i in B.IDS_FIRMWARE if i != usb_id)))
+                self.assertIsNone(bus.open_device(((0x04B4, 0x1234),)))      # (another device of the vendor's)
+                bus.access = False                      # (Linux without the rule for this ID)
+                self.assertEqual(B.look(bus)["state"], "noaccess")
+        with open(B.RULE) as f:
+            rule = f.read()
+        for vid, pid in B.IDS_BOOT + B.IDS_FIRMWARE:
+            self.assertIn('ATTR{idVendor}=="%04x", ATTR{idProduct}=="%04x"' % (vid, pid), rule)
 
     def test_the_transfer_structure_is_libusbs(self):
         # struct libusb_transfer on a 64-bit system; a C program printing offsetof() gave the same numbers

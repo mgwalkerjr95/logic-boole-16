@@ -16,11 +16,11 @@ The board has no memory of its own for firmware. Each time it is plugged in, the
 the FPGA's design over USB, which takes about three seconds. Any command does this by itself when it is needed.
 A board that stayed powered while the software was updated (on a Raspberry Pi, say) still runs the old ones: the
 next command loads the new ones and says so in a line:
-`The board runs firmware version 1; this software comes with version 2: loading it.`
+`The board runs firmware version 2; this software comes with version 3: loading it.`
 
 The firmware image is not in this repository, because it holds code of Infineon's SDK. The first time the
 software loads a board it downloads the image (about 110 kB) from the repository's
-[firmware-2 release](https://github.com/mgwalkerjr95/logic-boole-16/releases/tag/firmware-2), checks it against the SHA-256 in `logicboole/board.py` and keeps it:
+[firmware-3 release](https://github.com/mgwalkerjr95/logic-boole-16/releases/tag/firmware-3), checks it against the SHA-256 in `logicboole/board.py` and keeps it:
 
 | | Where it is kept |
 |---|---|
@@ -102,9 +102,10 @@ press Start (or the space bar). With no board, the app shows its simulated signa
 SIMULATED, and the board's card says "No board on USB.  Plug one in: the app finds it by itself." A board plugged
 in then becomes the source.
 
-- **Thresholds.** Each pod has its own, from 0.3 V to 3 V on a V1.0.0 board; one outside that is refused, with
-  the reason. An input reads 1 above its pod's threshold. About half the signal's voltage is a good choice:
-  1.65 V for 3.3 V logic, 0.9 V for 1.8 V. After a board has been loaded both are at 1.56 V.
+- **Thresholds.** Each pod has its own, from 0.3 V to 3 V on a V1.0.0 board and from 0.3 V to 6 V on a V1.0.1
+  board; one outside that is refused, with the reason. An input reads 1 above its pod's threshold. About half
+  the signal's voltage is a good choice: 1.65 V for 3.3 V logic, 0.9 V for 1.8 V. After a board has been loaded
+  both are at 1.56 V.
 - **Trigger.** Pick a channel and an edge, and the board waits for it: Start becomes Stop until it comes. The
   length then counts from the trigger, and time zero is at the trigger. Stop ends the wait and shows what the
   board saw last. A page reloaded during the wait takes it over, with Stop; a wait that no page has watched for
@@ -156,6 +157,7 @@ takes 2 seconds at 10 MS/s with pod A's threshold at 1.65 V and pod B's at 0.9 V
 | `logicboole capture FILE ...` | One capture, written to each file named |
 | `logicboole threshold A [B]` | Sets the thresholds, in volts |
 | `logicboole inputs` | The 16 inputs as they are now |
+| `logicboole board [REVISION]` | Which revision the connected board is taken for, and where that comes from. With a revision (`logicboole board V1.0.1`) it is set by hand for this board, on this computer, from now on; `logicboole board auto` forgets that. See **The board's revision** below |
 | `logicboole selftest` | Captures the FPGA's test pattern in both formats from 1 MS/s to 200 MS/s, with and without a trigger, and compares every word. `selftest --fast` does it with the fast design |
 | `logicboole show FILE` | What a saved capture (`.lb16` or `.sr`) holds |
 | `logicboole measure FILE [CHANNEL ...]` | Periods, frequencies and pulse lengths read off a saved capture (`.lb16` or `.sr`) |
@@ -441,7 +443,17 @@ PulseView and `sigrok-cli` itself open the `.sr` files:
     logicboole capture bus.sr --rate 2M --time 1 -a 1.65
     sigrok-cli -i bus.sr -P i2c:scl=A1:sda=A0 -A i2c
 
-**For scripts.** `--json` on `info`, `inputs`, `threshold`, `capture`, `show`, `measure`, `find`, `detect`,
+**The board's revision.** The revisions differ in the scale of their thresholds: the same setting in the FPGA
+is twice the voltage on a V1.0.1 board that it is on a V1.0.0 board. So the software has to know which board it
+talks to, and `logicboole info` says which it takes it for and why. It takes, in this order: the revision that
+`LOGICBOOLE_BOARD` names in the environment (`LOGICBOOLE_BOARD=V1.0.1`, for every board the program opens); the
+one set for this board with `logicboole board V1.0.1`, which is kept by the board's serial number; what the
+firmware reads off the board (from firmware version 3 on); and V1.0.0 if none of these says. Firmware version 2
+cannot tell the revisions apart, so with it a V1.0.1 board has to be named by hand. The settings are kept in
+`~/Library/Application Support/logicboole/boards.json` on macOS and `~/.config/logicboole/boards.json` on Linux;
+`LOGICBOOLE_CONFIG` names another folder.
+
+**For scripts.** `--json` on `info`, `inputs`, `threshold`, `board`, `capture`, `show`, `measure`, `find`, `detect`,
 `plot`, `decode` and `decoders` prints JSON. Lines about loading the board go to the standard error. With a
 trigger, `trigger_sample` and `trigger_seconds` say where in the capture it is; they are `null` with no trigger,
 and when the trigger did not come.
@@ -524,7 +536,7 @@ for a in found["annotations"]:
 | `Board.capture(rate, seconds, samples, fmt, test, a, b, ...)` | One capture, as a `Capture` |
 | `Board.capture(..., trigger, before, samples_before, timeout, clock, glitch, pi)` | The same with a trigger, a capture clock, a glitch filter or the Pi's lines: the command line's options |
 | `Board.set_thresholds(a, b)`, `Board.thresholds()` | Volts at the probe |
-| `Board.revision` | The board's revision: `.name` (`"V1.0.0"`), `.low` and `.high` (the thresholds it is made for), `.step`, `.volts(duty)` and `.duty_for(volts)` |
+| `Board.revision` | The board's revision: `.name` (`"V1.0.0"`, `"V1.0.1"`), `.low` and `.high` (the thresholds it is made for), `.step`, `.volts(duty)` and `.duty_for(volts)`. `Board.revision_from` says how it is known; `connect(revision="V1.0.1")` names it |
 | `Board.inputs()` | The 16 inputs now, bit 0 is A0 and bit 15 is B7 |
 | `Board.read(register, n)`, `Board.write(register, data)` | The FPGA's registers |
 | `Capture.values`, `.lengths`, `.rate`, `.samples`, `.thresholds` | The capture as runs |

@@ -2,7 +2,7 @@
 
 They are built from other parts of this repository, and each comes under the terms of what it is built from, not
 under the host software's GPL. `firmware.img` is not in the repository: the software downloads it from the
-repository's firmware-2 release and keeps it on the computer, or you build it and `make install` puts it here.
+repository's firmware-3 release and keeps it on the computer, or you build it and `make install` puts it here.
 
 | File | Built from | Terms |
 |---|---|---|

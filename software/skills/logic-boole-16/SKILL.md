@@ -20,8 +20,9 @@ plugged in, and says so in a line.
 ## The board, in the terms the commands use
 
 - 16 inputs in two pods: `A0` ... `A7` and `B0` ... `B7`.
-- Each pod has one threshold, within the range the board takes: 0.3 V to 3 V on a V1.0.0 board
-  (`logicboole info --json` gives the board's `revision` and `threshold_range`); one outside it is refused. An
+- Each pod has one threshold, within the range the board takes: 0.3 V to 3 V on a V1.0.0 board, 0.3 V to 6 V
+  on a V1.0.1 board (`logicboole info --json` gives the board's `revision` and `threshold_range`); one outside
+  it is refused. An
   input reads 1 above its pod's threshold. Set it to about half the logic voltage of the signals on that pod:
   1.65 for 3.3 V logic, 0.9 for 1.8 V. Two logic voltages go on two pods.
 - It samples at 200 MS/s divided by a whole number: 200M, 100M, 50M, 10M, 1M ... The board takes the nearest

@@ -20,6 +20,8 @@ The firmware for the Infineon EZ-USB FX3 (CYUSB3014), the USB controller of the 
   link.
 - **Names the board on USB**: "Logic Boole 16", with a serial number made from the FX3's own ID, so that the
   computer can tell one board from another.
+- **Tells the board's revision** (from version 3): it reads a pin that V1.0.1 boards hold low with a resistor, so
+  that the host software uses the right scale for the thresholds.
 
 The host software drives all of this with vendor requests on endpoint 0. The requests, the status and the format
 of the sample stream are described in [../docs/protocol.md](../docs/protocol.md). The comment at the top of
@@ -37,10 +39,19 @@ FX3 is back in its boot loader.
 The firmware also returns to the boot loader by itself: when the host software asks for it, when the computer
 sends no request in the first 30 seconds, and when the firmware stops running (the FX3's watchdog, 8 seconds).
 
+The `firmware.c` here is version 3, and the firmware-3 release is the image built from it, which the host
+software downloads. Version 3 reads the board's mark and gives it to the computer (request `BB`), which tells a V1.0.1
+board from a V1.0.0 one: V1.0.1 has a resistor, R25, from the FX3's GPIO 55 to ground. And: the stream stops by
+itself when the computer sends no request for 5 seconds while it runs, and when the host suspends the device;
+`C2` writes the FPGA's register 20 itself; RUN rises once in a stream; a load of the FPGA is refused if PROGRAM_B
+did not clear it; a request whose data did not all arrive is stalled; "clear halt" restarts the DMA channel; a
+failed I2C transfer is reported in the status (byte 60), and the I2C block is started again if it did not start.
+[../docs/protocol.md](../docs/protocol.md) marks them "from firmware version 3".
+
 ## Building
 
-A built image, made from this `firmware.c` with the SDK and the toolchain named below, is a file of the
-repository's [firmware-2 release](https://github.com/mgwalkerjr95/logic-boole-16/releases/tag/firmware-2): the host software downloads it once, checks it and keeps it. It is not
+A built image, made from `firmware.c` with the SDK and the toolchain
+named below, is a file of the repository's [firmware-3 release](https://github.com/mgwalkerjr95/logic-boole-16/releases/tag/firmware-3): the host software downloads it once, checks it and keeps it. It is not
 in the repository itself, because it holds code of Infineon's SDK. Building is only needed after a change to
 `firmware.c`, or to make the image yourself.
 

@@ -15,6 +15,7 @@ docs/protocol.md describes every request and register used here.
 """
 import hashlib
 from array import array
+import json
 import os
 import shlex
 import struct
@@ -32,12 +33,15 @@ GATEWARE_FAST = os.path.join(HERE, "data", "gateware-fast.bin")    # the fast de
 
 # The firmware image this software was written for.  It holds code of Infineon's SDK, so where it is not beside
 # this file it is downloaded once, checked against this SHA-256 and kept: firmware_image().
-FIRMWARE_VERSION = 2
+FIRMWARE_VERSION = 3
 FIRMWARE_URL = ("https://github.com/mgwalkerjr95/logic-boole-16/releases/download/"
-                "firmware-2/logic-boole-16-firmware-2.img")
-FIRMWARE_SHA256 = "a54e11e68bed209400721c1de51100a6211b33714e28b8639ca0ef8b094a15d9"
+                "firmware-3/logic-boole-16-firmware-3.img")
+FIRMWARE_SHA256 = "5298025a05187da7420a5c2709c6649be7edf4914ceb15d4023c8d79e6f7f9ee"
 
-VID, PID_FIRMWARE, PID_BOOT = 0x04B4, 0x00F1, 0x00F3    # the FX3's own boot loader, and the firmware
+# The board's (vendor, product) IDs on USB.  The boot loader is in the FX3's ROM, and its ID is Infineon's.  The
+# firmware has the ID of Infineon's SDK examples.  Each is a list: every ID in it is looked for.
+IDS_BOOT = ((0x04B4, 0x00F3),)
+IDS_FIRMWARE = ((0x04B4, 0x00F1),)
 EP_IN = 0x81
 MAGIC = b"LBC2"                             # how the firmware's status begins
 DESIGN_ID = b"\x4C\x42\x16"                 # the FPGA's registers 00 ... 02
@@ -125,16 +129,24 @@ class Gone(BoardError):
 # the duty cycle of a PWM: the 2.495 V reference, divided by the reference divider, filtered, and compared with the
 # probe's signal after the input divider (866 k over 215 k).  Everything above this file asks the board for its
 # revision's numbers (Board.revision, look()) rather than assuming them.
+#
+# Which revision a board is, in this order (Board.revision_from says which it was):
+#   given        the program named it: connect(revision="V1.0.1")
+#   environment  LOGICBOOLE_BOARD names it, for every board this program opens
+#   setting      "logicboole board V1.0.1" was run for this board: kept by its serial number (settings_file())
+#   board        the firmware read the board's mark (request BB, from firmware 3 on)
+#   default      none of these: DEFAULT_REVISION.  Firmware 2 cannot tell the revisions apart
 
 class Revision:
     """A revision of the board, as the software sees it.
 
     name         as printed in the documents: "V1.0.0"
     full_scale   volts at the probe for a duty cycle of 4096 / 4096
-    low, high    the range of thresholds the board is made for, in volts at the probe"""
+    low, high    the range of thresholds the board is made for, in volts at the probe
+    mark         what the firmware reads off the board for this revision (request BB), or None"""
 
-    def __init__(self, name, divider, low, high):
-        self.name, self.low, self.high = name, low, high
+    def __init__(self, name, divider, low, high, mark=None):
+        self.name, self.low, self.high, self.mark = name, low, high, mark
         self.full_scale = 2.495 * divider * (866 + 215) / 215
 
     def __repr__(self):
@@ -172,9 +184,17 @@ class Revision:
 
 
 REVISIONS = {r.name: r for r in (
-    Revision("V1.0.0", 0.2494, 0.3, 3.0),   # the reference divided by 100 k over 301 k + 100 k
+    Revision("V1.0.0", 0.2494, 0.3, 3.0, mark=0),   # the reference divided by 100 k over 301 k + 100 k; no R25
+    Revision("V1.0.1", 0.5, 0.3, 6.0, mark=1),      # by 100 k over 100 k + 100 k; R25 pulls the mark's pin low
 )}
-DEFAULT_REVISION = "V1.0.0"                 # what a board is taken for: firmware 2 does not say
+DEFAULT_REVISION = "V1.0.0"                 # what a board is taken for when nothing says: firmware 2 does not
+BOARD_ENV = "LOGICBOOLE_BOARD"              # the environment's name for the revision of every board opened
+ASK_MARK = 0xBB                             # the request that gives the board's mark
+MARKED_FROM = 3                             # the firmware's version from which it answers that request
+NOT_READ = 0xFF                             # the mark of a board whose pin the firmware could not read
+REVISION_FROM = {"given": "named by the program", "environment": "named by %s" % BOARD_ENV,
+                 "setting": "set with \"logicboole board\"", "board": "read from the board",
+                 "default": "assumed: this firmware does not say"}
 
 
 def revision_of(name=None):
@@ -187,6 +207,58 @@ def revision_of(name=None):
         raise BoardError("%s is not a revision of the board this software knows: %s."
                          % (name, ", ".join(REVISIONS)))
     return REVISIONS[key]
+
+
+def settings_file():
+    """Where the revisions set by hand are kept on this computer: {"boards": {serial number: "V1.0.1"}}."""
+    folder = os.environ.get("LOGICBOOLE_CONFIG")
+    if not folder:
+        base = (os.path.expanduser("~/Library/Application Support") if sys.platform == "darwin"
+                else os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"))
+        folder = os.path.join(base, "logicboole")
+    return os.path.join(folder, "boards.json")
+
+
+def saved_revisions():
+    """{serial number: the revision's name}, as save_revision() kept them.  A file that cannot be read is an
+    error, not an empty answer: a board set to another revision by hand would get every threshold wrong."""
+    path = settings_file()
+    try:
+        with open(path, encoding="utf-8") as f:
+            kept = json.load(f)
+        boards = kept["boards"]
+        if not isinstance(boards, dict) or not all(isinstance(v, str) for v in boards.values()):
+            raise ValueError("not a list of boards")
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise BoardError("%s, which keeps the boards' revisions set by hand, cannot be read (%s).  Remove it and "
+                         "set them again with \"logicboole board\"." % (path, e)) from None
+    return boards
+
+
+def save_revision(serial, name=None):
+    """Keeps a board's revision ("V1.0.1") by its serial number, for every program on this computer from now on.
+    name None: forgets it, so that the board says its revision itself again.  Returns the Revision, or None."""
+    if not serial:
+        raise BoardError("This board gives no serial number, so a revision cannot be kept for it: set %s in the "
+                         "environment instead (%s=V1.0.1)." % (BOARD_ENV, BOARD_ENV))
+    revision = None if name is None else revision_of(name)
+    boards = dict(saved_revisions())
+    if revision is None:
+        boards.pop(serial, None)
+    else:
+        boards[serial] = revision.name
+    path = settings_file()
+    if not boards and not os.path.exists(path):
+        return revision
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    part = path + ".part"
+    with open(part, "w", encoding="utf-8") as f:
+        json.dump({"boards": boards}, f, indent=1, sort_keys=True)
+        f.write("\n")
+    os.replace(part, path)
+    return revision
 
 
 def nearest_rate(rate, fastest=FASTEST):
@@ -326,16 +398,16 @@ def look(backend=usb, revision=None, log=None):
             inuse         another program is capturing from the board
             ready
     "serial" is the board's serial number on USB, if its firmware gives one.  When it is ready: "revision"
-    ("V1.0.0"), "threshold_range" (what the board is made for, in volts) and "threshold_step", with the
-    thresholds that are set.
+    ("V1.0.0"), "revision_from" (how it is known: a key of REVISION_FROM), "threshold_range" (what the board is
+    made for, in volts) and "threshold_step", with the thresholds that are set.
     """
-    dev = backend.open_device(VID, PID_FIRMWARE)
+    dev = backend.open_device(IDS_FIRMWARE)
     if dev is None:
-        boot = backend.open_device(VID, PID_BOOT)
+        boot = backend.open_device(IDS_BOOT)
         if boot is not None:
             boot.close()
             return {"state": "boot", "text": "The board is connected and waits for its firmware."}
-        if backend.listed(((VID, PID_FIRMWARE), (VID, PID_BOOT))):
+        if backend.listed(IDS_FIRMWARE + IDS_BOOT):
             return {"state": "noaccess", "text": no_access()}
         return {"state": "none", "text": "No board on USB."}
     board = Board(dev, revision=revision, log=log)
@@ -371,7 +443,7 @@ def _look(board, dev):
     if r is None:
         out.update(state="unconfigured", text="The firmware runs (USB at %s); the FPGA is not loaded." % out["link"])
         return out
-    out.update(board.revision.about())
+    out.update(board.revision.about(), revision_from=board.revision_from)
     out.update(state="ready", design=r["version"], threshold_a=round(board.volts(r["duty_a"]), 3),
                threshold_b=round(board.volts(r["duty_b"]), 3), inputs=r["inputs"],
                text="Ready: USB at %s.%s" % (out["link"], slow))
@@ -389,7 +461,8 @@ def connect(load=True, log=None, backend=usb, firmware=None, gateware=GATEWARE, 
     log      a function that is given a line of text for each step, if you want to see them
     firmware an image of your own; otherwise the one this software was written for (firmware_image())
     gateware, fast_gateware     bitstreams of your own for the standard design and for the fast one
-    revision the board's revision ("V1.0.0"), if it is not to be taken from the board (REVISIONS)
+    revision the board's revision ("V1.0.0"), if it is not to be taken from the environment, from what was set
+             for this board, or from the board (REVISIONS, Board.revision_from)
 
     A board that runs the fast design is left as it is: capture() loads the standard design when it needs it.
     A board that runs another version of the firmware or of the FPGA's design than this software comes with (one
@@ -398,11 +471,13 @@ def connect(load=True, log=None, backend=usb, firmware=None, gateware=GATEWARE, 
     bitstream put in this software's data folder, or given here).  A capture that a program left running when it
     ended is stopped (Board.busy()).
     """
-    dev = backend.open_device(VID, PID_FIRMWARE)
+    dev = backend.open_device(IDS_FIRMWARE)
     again = None                            # "firmware" or "design": that runs in another version
     if dev is not None and load and not reload:
         try:
-            again = _older(Board(dev, log=log), backend, firmware, gateware, fast_gateware, log)
+            # (the revision is not asked for here: the board is opened again below, which asks)
+            again = _older(Board(dev, revision=DEFAULT_REVISION, log=log), backend, firmware, gateware,
+                           fast_gateware, log)
         except BaseException:
             dev.close()
             raise
@@ -410,14 +485,14 @@ def connect(load=True, log=None, backend=usb, firmware=None, gateware=GATEWARE, 
         dev.out(0xB7)                       # back to the boot loader
         dev.close()
         dev = None
-        boot = backend.open_device(VID, PID_BOOT, wait=10)
+        boot = backend.open_device(IDS_BOOT, wait=10)
         if boot is None:
             raise BoardError("The board did not return to its boot loader: unplug it and plug it in again.")
         boot.close()
     if dev is None:
-        boot = backend.open_device(VID, PID_BOOT)
+        boot = backend.open_device(IDS_BOOT)
         if boot is None:
-            if backend.listed(((VID, PID_FIRMWARE), (VID, PID_BOOT))):
+            if backend.listed(IDS_FIRMWARE + IDS_BOOT):
                 raise BoardError(no_access())
             raise BoardError("No board on USB.")
         try:
@@ -428,8 +503,8 @@ def connect(load=True, log=None, backend=usb, firmware=None, gateware=GATEWARE, 
             load_firmware(boot, firmware, log)
         finally:
             boot.close()
-        dev = backend.open_device(VID, PID_FIRMWARE, wait=3)
-        if dev is None and backend.listed(((VID, PID_FIRMWARE),)):
+        dev = backend.open_device(IDS_FIRMWARE, wait=3)
+        if dev is None and backend.listed(IDS_FIRMWARE):
             # It runs, and the system keeps it from this program.  On a Mac laptop macOS asks its user about a
             # board it has not seen before, and lets it through when the answer is yes.  The firmware waits 30
             # seconds for the computer in all, so there is time for the answer.
@@ -437,11 +512,11 @@ def connect(load=True, log=None, backend=usb, firmware=None, gateware=GATEWARE, 
                 raise BoardError(no_access())
             if log:
                 log(WAITING)
-            dev = backend.open_device(VID, PID_FIRMWARE, wait=20)
+            dev = backend.open_device(IDS_FIRMWARE, wait=20)
             if dev is None:
                 raise BoardError(no_access())
         elif dev is None:
-            dev = backend.open_device(VID, PID_FIRMWARE, wait=7)
+            dev = backend.open_device(IDS_FIRMWARE, wait=7)
         if dev is None:
             raise BoardError("The firmware did not appear on USB: unplug the board and plug it in again.")
     # (the stand-in board has a "bitstream" of its own making for the fast design)
@@ -520,8 +595,8 @@ def _ours(path, sha256, missing=False):
 
 
 class Board:
-    """The board with its firmware running.  connect() makes one.  `revision` is its Revision: the scale of its
-    thresholds."""
+    """The board with its firmware running.  connect() makes one.  `revision` is its Revision, the scale of its
+    thresholds, and `revision_from` how it is known (a key of REVISION_FROM)."""
 
     KEYS = ("version speed flags matrix gpio uart pin_status last ep ms lo hi cfg_bytes cfg_flags cfg_wait "
             "cfg_clocks cfg_ms linkfail resets pib_errors pib_first pib_last kb count pin pin_count i2c "
@@ -530,7 +605,7 @@ class Board:
     def __init__(self, device, designs=None, revision=None, log=None):
         self.dev = device
         self.log = log                      # a function given a line of text when something is done unasked
-        self.revision = revision_of(revision)
+        self.revision, self.revision_from = self._which(revision)
         self.volts, self.duty_for = self.revision.volts, self.revision.duty_for
         self.designs = {"standard": GATEWARE, "fast": GATEWARE_FAST}       # a file, or the bitstream's bytes
         self.fast_reversed = False          # a bench check of the fast design: the four samples that a pad hands
@@ -545,6 +620,49 @@ class Board:
 
     def close(self):
         self.dev.close()
+
+    # ---- which revision ----
+
+    def _which(self, given):
+        """(the board's Revision, how it is known): see the list above Revision."""
+        if given is not None:
+            return revision_of(given), "given"
+        name = os.environ.get(BOARD_ENV, "").strip()
+        if name:
+            try:
+                return revision_of(name), "environment"
+            except BoardError as e:
+                raise BoardError("%s  (%s in the environment names it.)" % (e, BOARD_ENV)) from None
+        serial = self.dev.serial()
+        name = saved_revisions().get(serial) if serial else None
+        mark = self.mark()
+        told = next((r for r in REVISIONS.values() if mark is not None and r.mark == mark), None)
+        if name:
+            try:
+                revision = revision_of(name)
+            except BoardError as e:
+                raise BoardError("%s  (%s names it for board %s.)" % (e, settings_file(), serial)) from None
+            if told is not None and told is not revision and self.log:
+                self.log("This board says it is %s; it is taken for %s, as set with \"logicboole board\" "
+                         "(\"logicboole board auto\" forgets that)." % (told.name, revision.name))
+            return revision, "setting"
+        if told is not None:
+            return told, "board"
+        if mark not in (None, NOT_READ):
+            raise BoardError("This board is of a revision this software does not know (its mark is %d): upgrade "
+                             "the software.  (%s in the environment names a revision by hand.)" % (mark, BOARD_ENV))
+        return revision_of(), "default"
+
+    def mark(self):
+        """What the firmware read off the board to tell its revision (request BB: Revision.mark), NOT_READ if
+        it could not read it, or None if this firmware does not say (before version 3) or cannot be asked."""
+        try:
+            if self.status()["version"] < MARKED_FROM:
+                return None
+        except BoardError:                  # other firmware, or the board has gone: whoever uses it finds out
+            return None
+        raw = self.dev.get(ASK_MARK, 0, 0, 4, 5000)
+        return None if raw is None else raw[0]
 
     # ---- requests ----
 
@@ -727,7 +845,8 @@ class Board:
 
     def set_thresholds(self, a=None, b=None):
         """Sets the thresholds (volts at the probe; None leaves one as it is) and waits until they have settled.
-        Returns the two that are now set: the nearest steps, revision.step apart (0.76 mV on V1.0.0).  A threshold
+        Returns the two that are now set: the nearest steps, revision.step apart (0.76 mV on V1.0.0, 1.53 mV on
+        V1.0.1).  A threshold
         outside what the board is made for (revision.low ... revision.high) is refused, and nothing is changed."""
         da = None if a is None else self.revision.check(a)
         db = None if b is None else self.revision.check(b)

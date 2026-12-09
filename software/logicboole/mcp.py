@@ -105,7 +105,7 @@ TOOLS = [
          "needs the board loads it, in about three seconds.", reads=True),
     tool("set_thresholds", "Set thresholds",
          "Sets the thresholds, in volts at the probe, within the board's `threshold_range` (`board_info` gives "
-         "it: 0.3 V to 3 V on a V1.0.0 board).  An input reads 1 above its pod's "
+         "it: 0.3 V to 3 V on a V1.0.0 board, 0.3 V to 6 V on V1.0.1).  An input reads 1 above its pod's "
          "threshold.  About half the signals' logic voltage is right: 1.65 for 3.3 V logic, 0.9 for 1.8 V.  "
          "Answers with the two thresholds now set.",
          number("a", "Pod A's threshold (inputs A0 ... A7), in volts"),

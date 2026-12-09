@@ -28,30 +28,39 @@ Vendor ID 04B4, product ID 00F1: the IDs that Infineon's SDK examples use. The d
 is 16 hexadecimal digits: the FX3's own ID, which the firmware reads from the chip's registers at E0055014 (the
 first eight digits) and E0055010. If the chip gives no ID, the device has no serial number. One vendor interface
 with one bulk endpoint, 0x81 (IN). Vendor requests go to the device on endpoint 0. A request that fails is
-stalled, and bytes 16 and 17 of the status then hold the SDK's error code.
+stalled, and bytes 16 and 17 of the status then hold the SDK's error code. From firmware version 3,
+an out request whose data did not all arrive (`B4`, `BA`, `D0`) is stalled too.
 
 | Request | Direction | wValue, wIndex, data | What it does |
 |---|---|---|---|
 | B0 | in | 64 bytes | The status, see below |
-| B3 | out | | Load the FPGA: begin. Stops the stream, pulls PROGRAM_B low for 2 ms, waits for INIT_B |
-| B4 | out | 1 to 4096 bytes | Load the FPGA: data, bit 7 of each byte first |
-| B5 | out | | Load the FPGA: end. Clocks until DONE is high |
+| B3 | out | | Load the FPGA: begin. Stops the stream, pulls PROGRAM_B low for 2 ms, waits for INIT_B. From firmware version 3 it is refused (error code 0x4A, failure) unless INIT_B and DONE were both low while PROGRAM_B was: otherwise the FPGA was not cleared, and the design it held may still run |
+| B4 | out | 1 to 4096 bytes | Load the FPGA: data, bit 7 of each byte first. From firmware version 3, refused unless a `B3` was taken |
+| B5 | out | | Load the FPGA: end. Clocks until DONE is high. From firmware version 3, refused unless a `B3` was taken |
 | B6 | out | wValue 0 or 1 | Reconnect as a USB 2.0 device, or allowing 5 Gbit/s |
 | B7 | out | | Back to the boot loader |
 | B8 | in | 258 bytes | The USB driver's event log: where it writes next (16 bits), then its 256 bytes |
 | B9 | in | 16 bytes | The 5 Gbit/s link's error counts, see below. Reading clears them |
 | BA | in or out | wValue = seed, 1 to 4096 bytes | Test data on endpoint 0, for checking the link. What is sent out is compared, and B9 counts the bytes that differ |
+| BB | in | 4 bytes | From firmware version 3: the board's mark, by which its revision is told (see **Threshold** below). Byte 0: 0 for V1.0.0, 1 for V1.0.1, FF if the firmware could not read it. Bytes 1 to 3: 0. Firmware version 2 stalls this request, and the software does not send it to a firmware older than 3 |
 | C0 | out | | Start the slave FIFO interface |
 | C1 | out | | Stop it, and the stream |
-| C2 | out | wValue = buffer size in KB (1 to 63), wIndex = number of buffers | Start the stream: restarts the interface, makes the DMA channel, clears the error counts. RUN stays low |
+| C2 | out | wValue = buffer size in KB (1 to 63), wIndex = number of buffers | Start the stream: restarts the interface, makes the DMA channel, clears the error counts. RUN stays low. From firmware version 3 it first writes wValue × 256 into the FPGA's register 20 itself, and is refused if the FPGA does not answer |
 | C3 | out | | Stop the stream: RUN low, waits up to 0.1 s for the FPGA, throws away what the FX3 holds |
-| C4 | out | wValue bit 0 = RUN | RUN high starts the capture, and is only accepted while the stream is started. RUN low ends it |
+| C4 | out | wValue bit 0 = RUN | RUN high starts the capture, and is only accepted while the stream is started. RUN low ends it. From firmware version 3 RUN rises once in a stream: raising it again after it fell is refused (error code 0x47, invalid sequence) until the next `C2`, and raising it while it is high changes nothing |
 | C5 | out | | The end of the data, with RUN low: waits up to 0.1 s until the FPGA has sent everything, then passes on the part-filled buffer, then an empty packet |
 | D0 | out | wValue = first register, 1 to 64 bytes | Write the FPGA's registers |
 | D1 | in | wValue = first register, 1 to 64 bytes | Read the FPGA's registers |
 
 `D0` is acknowledged before the I2C transfer to the FPGA has run. Read the registers back with `D1` to be sure
 they took.
+
+From firmware version 3, a started stream also ends by itself, as `C3` ends it: when no vendor
+request has come for 5 seconds (the program that started it has gone; bit 7 of status byte 7 then says so until
+the next `C2`), when the host suspends the device, and when the host selects configuration 0. A program that
+asks for the status every 20 ms during a capture, as step 5 below says, never meets the first of these. And a
+"clear halt" on endpoint 0x81 then empties the FX3's DMA channel and starts it again: the words it held are lost,
+so a capture that runs at that moment is spoiled.
 
 ### The status (B0)
 
@@ -60,9 +69,9 @@ they took.
 | Offset | Size | |
 |---|---|---|
 | 0 | 4 | `LBC2` |
-| 4 | 2 | The firmware's version, 2 |
+| 4 | 2 | The firmware's version: 2, or 3 |
 | 6 | 1 | USB speed: 2 is 480 Mbit/s, 3 is 5 Gbit/s |
-| 7 | 1 | Bit 0: pins set up. 2: configured by the host. 3: interface started. 4: stream started. 5: RUN. 6: the FPGA's registers answer |
+| 7 | 1 | Bit 0: pins set up. 1: the UART set up. 2: configured by the host. 3: interface started. 4: stream started. 5: RUN. 6: the FPGA's registers answer. 7 (from firmware version 3): the last stream was ended because no request came for 5 s |
 | 8 to 19 | 6 × 2 | SDK error codes: IO matrix, GPIO, UART, the first pin that failed, the last request that failed, the endpoint |
 | 20 | 4 | Ticks of 0.977 ms since the firmware started |
 | 24, 28 | 4, 4 | The levels on GPIO 31 to 0 and 60 to 32. DONE is GPIO 27, INIT_B is GPIO 45 |
@@ -74,7 +83,7 @@ they took.
 | 52, 54 | 2, 2 | The first and the last such error's code |
 | 56, 57 | 1, 1 | The stream's buffer size in KB, and how many buffers |
 | 58, 59 | 1, 1 | The first pin that could not be set up, and how many could not |
-| 60 | 2 | SDK error code of the I2C block, or of the last I2C transfer that failed |
+| 60 | 2 | SDK error code of the I2C block if it does not work, else 0. From firmware version 3: if the block works, the code of the last I2C transfer that failed since the last `B3` |
 | 62 | 1 | The FPGA's register 03, its design version; 0 if the registers do not answer |
 | 63 | 1 | The FPGA's register 05, its status |
 
@@ -96,40 +105,57 @@ several bytes is consistent: the status and the counts are copied when the read 
 | 06, 07 | R | The inputs now: pod A (bit 0 is A0), pod B |
 | 08 to 0A | RW | The divider, 24 bits: a sample every (divider + 1) × 5 ns |
 | 0C, 0D | RW | Pod A's threshold as a duty cycle in 1/4096, 12 bits. It takes effect when 0D is written |
-| 0E, 0F | RW | Pod B's. It takes effect when 0F is written. Both start at 2048, 1.56 V |
+| 0E, 0F | RW | Pod B's. It takes effect when 0F is written. Both start at 2048 (1.56 V on V1.0.0: see **Threshold** below) |
 | 10 to 14 | RW | The sample limit, 40 bits. 0: none. With a trigger it counts from the trigger sample |
 | 18 to 1C | R | Samples taken in this capture, 40 bits. With a trigger: from the trigger sample on |
 | 20, 21 | RW | Words in one of the FX3's buffers: its size in KB × 256. Must agree with C2's wValue |
 | 22, 23 | R | The most words the FPGA's FIFO held in this capture, of 8192 |
 | 24 to 29 | R | Words written to the FX3 in this capture, 48 bits |
-| 2A | R | Bit 0: the FPGA threw away what it still held, because the FX3 took nothing for 40 ms after RUN fell |
+| 2A | R | Bit 0: the FPGA threw away what it still held, because it had not all gone to the FX3 40 ms after RUN fell (40 ms in all from RUN's fall, not 40 ms without a word). 1: FLAGA, the FX3's "ready" as it is now. From the next build of the design: 2, the PLL lost its lock during this capture, which ended there (see **The PLL** below); 3, the count of samples (18 to 1C) has stopped a few short of 2^40, where it would otherwise have gone round to 0: a capture of 91.6 minutes at 200 MS/s with no limit |
 | 2B | R | 13: the FIFO holds 2^13 words |
 | 2C | R | 200: the sample rate with the divider at 0, in millions of samples a second |
 | 2D | R | 4: how many trigger stages the design has. 0 in design version 03, which has none of the registers below |
 | 2E, 2F | RW | The Raspberry Pi's lines in place of probes, 9 bits: see below. Design version 05 on; earlier designs read 0 |
 | 30 | RW | The capture clock. Bit 0: a sample at each edge of one input, in place of the divider. Bit 1: at its rising edges. Bit 2: at its falling edges. Bits 7:4: which input, 0 (A0) to 15 (B7) |
-| 31 | RW | How many trigger stages are in use, 0 to 4. 0: no trigger, the capture begins at once |
+| 31 | RW | How many trigger stages are in use, 0 to 4. 0: no trigger, the capture begins at once. From the next build of the design, a number above 4 is taken, and reads back, as 4 |
 | 32, 33 | RW | How many words the FPGA's FIFO keeps while it waits for the trigger, 0 to 8184 |
 | 34 | R | The trigger's status. Bit 0: triggered. 1: the word with the trigger sample has gone to the FX3, and 36 is valid. 2: raw format, the trigger sample is that word's upper half. 3: waiting for the trigger. Bits 6:4: how many stages have been met |
 | 36, 37 | R | How many words went to the FX3 before the word with the trigger sample |
 | 38 to 3B | RW | The mode of stage 0 to 3. Bits 1:0: its kind. Bit 2: TRIG IN rising. Bit 3: TRIG IN falling |
 | 40 to 4F | RW | Stage 0: mask, value, rise, fall (16 bits each), min, max (32 bits each) |
 | 50 to 7F | RW | Stages 1, 2 and 3 likewise |
-| 80 to 8F | RW | The glitch filter of A0 to A7 and B0 to B7: N samples of 5 ns, 0 to 250. 0: off |
+| 80 to 8F | RW | The glitch filter of A0 to A7 and B0 to B7: N samples of 5 ns, 0 to 250. 0: off. From the next build of the design, a number above 250 is taken, and reads back, as 250 |
 
 Registers 04, 08 to 0A, 10 to 14, 20, 21 and 30 to 33 are taken as RUN rises. The thresholds act at once. The
 stages (38 to 7F), the glitch filters (80 to 8F) and the Pi's lines (2E, 2F) act as they are written: write
-them while RUN is low.
+them while RUN is low. A capture starts at a rise of RUN: RUN must fall before the next one.
+
+**The PLL.** From the next build of the design, the FPGA's I2C slave does not answer until the PLL has locked
+once, so no register can be written before then; register 05 bit 0 says when it has. If the PLL loses its lock
+during a capture, sampling ends as if RUN had fallen, the words already taken still go to the FX3, register 2A
+bit 2 is set, and nothing starts again until RUN has fallen and risen. A transfer on the I2C bus in which SCL
+stays high, with no change, for 1 to 1.5 ms is given up, and the FPGA lets go of SDA: a master that was reset in
+the middle of a read does not find the bus held low.
 
 **Sample rate** = 200 MS/s / (divider + 1): 200 MS/s, 100, 66.7, 50, 40 and so on, down to 11.9 samples a second.
 The FPGA's clock is 100 MHz, and each input is taken at both of its edges: with the divider at 0 every one of
 those samples is kept, and with an even divider (66.7 MS/s, 40 MS/s) the samples kept are taken at the two edges
 in turn. Software that reads register 2C for the fastest rate also works with a design that has a different one.
 
-**Threshold** in volts at the probe = duty / 4096 × 3.1287. That is the board's 2.495 V reference, times the
-0.2494 of the divider behind the PWM, times the 5.028 of the probe's input divider (866 kΩ over 215 kΩ). 1.65 V
-is a duty cycle of 2160. The filter behind the PWM settles in 120 ms: wait 0.15 s after writing a threshold. A
-sample bit is 1 when the input is above its pod's threshold.
+**Threshold** in volts at the probe = duty / 4096 × full scale. The full scale is the board's 2.495 V reference,
+times the divider behind the PWM, times the 5.028 of the probe's input divider (866 kΩ over 215 kΩ). It belongs
+to the board's revision, not to the design:
+
+| Revision | Divider behind the PWM | Full scale | Thresholds | 1.65 V is a duty of | 2048 is |
+|---|---|---|---|---|---|
+| V1.0.0 | 0.2494 (100 kΩ over 301 kΩ + 100 kΩ) | 3.1287 V | 0.3 to 3.0 V | 2160 | 1.56 V |
+| V1.0.1 | 0.5 (100 kΩ over 100 kΩ + 100 kΩ) | 6.2723 V | 0.3 to 6.0 V | 1077 | 3.14 V |
+
+The software keeps this table in `software/logicboole/board.py` (`REVISIONS`). After loading a design it sets
+both thresholds to 1.564 V. A program that writes the duty cycles itself has to know the revision: from firmware
+version 3 request `BB` gives it. The software takes a revision named by hand before the board's own word
+(`LOGICBOOLE_BOARD` in the environment, or `logicboole board`: `software/README.md`). The filter behind the PWM settles in 120 ms: wait 0.15 s after writing a threshold.
+A sample bit is 1 when the input is above its pod's threshold.
 
 **Done** (register 05, bit 3) means that sampling has ended, at the sample limit or by overflow, and that every
 word has gone to the FX3.
@@ -148,7 +174,7 @@ each input, then `min` and `max`, which are numbers of samples.
 | Kind | The stage is met by a sample when |
 |---|---|
 | 0 | the inputs under `mask` equal `value`, and, if `rise` or `fall` name any input, one of those has just risen or fallen: it differs from the sample before |
-| 1 | a pulse has ended: the inputs under `mask` equalled `value` for `min` to `max` samples in a row, and in this sample they do not. A pulse that had begun before the capture does not count. `max` = FFFFFFFF: no longest length |
+| 1 | a pulse has ended: the inputs under `mask` equalled `value` for `min` to `max` samples in a row, and in this sample they do not. A pulse that had begun before the capture does not count. `max` = FFFFFFFF: no longest length (from the next build of the design, also for a pulse of more than 2^32 samples, which the shipped design takes as too long) |
 | 2 | the inputs under `mask` have equalled `value` for `min` samples in a row or more, and still do |
 | 3 | the TRIG IN pin rose or fell since the sample before (bits 2 and 3 of the mode say which counts), and the inputs under `mask` equal `value` |
 
@@ -158,6 +184,16 @@ does not wait for them.
 
 While it waits the FPGA cannot overflow. A wait is ended like any capture, with RUN low: the words the FIFO kept
 then arrive, and they are the last samples before the end.
+
+**How many words to keep.** At the trigger the FIFO holds what register 32 says, and the room left in it is all
+there is to cover the FX3's pauses from then on. With 8184 words kept, 8 are left. When the words come at about
+the rate the board passes (the raw format at 200 MS/s, or the run-length format with inputs that change at
+nearly every sample), each change of FX3 buffer costs about 80 words of room, so such a capture overflows within
+a buffer or two of the trigger: 8184 words kept leave about 8,000 samples after the trigger at 200 MS/s, 7168
+about 100,000, and 6144 about 200,000. At half that word rate or less (the raw format at 100 MS/s and below) the
+FIFO empties after the trigger, and keeping 8184 words costs nothing. Software that wants a long capture after
+the trigger at the highest word rates keeps fewer words before it; the design does not limit register 32 below
+8184.
 
 **The trigger pins** are on header J7: pin 1 TRIG IN, pin 2 TRIG OUT, pin 3 ground, 3.3 V logic. TRIG OUT is
 high from the trigger sample (in a capture with no trigger: from the first sample) to the last sample. In the
@@ -298,7 +334,7 @@ be loaded with one design while it runs the other. A program tells the two apart
 | 20, 21 | RW | Words in one FX3 buffer |
 | 22, 23 | R | The most words the FIFO has held in this capture |
 | 24 to 29 | R | Words written to the FX3 in this capture, 48 bits |
-| 2A | R | Bit 0: the rest was thrown away after RUN fell. Bit 1: FLAGA |
+| 2A | R | Bit 0: the rest was thrown away after RUN fell. Bit 1: FLAGA. From the next build of the design: 2, the PLLs lost their lock during this capture, which ended there; 3, the count of frames (18 to 1C) has stopped a few short of 2^40 (a capture of 97.7 minutes) |
 | 2B | R | 13: the FIFO holds 2^13 words |
 | 2C, 2D | R | 750: the samples a second with four inputs, in millions, 16 bits |
 | 2E, 2F | R | The pins this design does not use, as they are now. Bits 8:0: the Pi's lines in the order of the standard design's register 2E. Bit 12: INIT_B. 13: CTL5. 14: CTL8. 15: TRIG IN |
