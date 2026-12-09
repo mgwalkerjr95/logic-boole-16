@@ -10,10 +10,10 @@ It runs from one USB-C cable on a computer, or sits on a Raspberry Pi 4 or 5 as 
 [![Hardware: CERN-OHL-S v2](https://img.shields.io/badge/hardware-CERN--OHL--S_v2-46553a?labelColor=20231c)](LICENSE)
 [![Software: GPL-3.0-or-later](https://img.shields.io/badge/software-GPL--3.0--or--later-46553a?labelColor=20231c)](software/LICENSE)
 [![Firmware: MIT](https://img.shields.io/badge/firmware-MIT-46553a?labelColor=20231c)](firmware/LICENSE)
-[![Board: V1.0.0](https://img.shields.io/badge/board-V1.0.0-46553a?labelColor=20231c)](boards/)
+[![Board: V1.0.1](https://img.shields.io/badge/board-V1.0.1-46553a?labelColor=20231c)](boards/)
 [![Hosts: macOS and Linux](https://img.shields.io/badge/hosts-macOS_%7C_Linux-46553a?labelColor=20231c)](#get-started)
 
-**[Quick start](boards/v1.0.0/docs/quick-start.pdf)** · **[Datasheet](boards/v1.0.0/docs/datasheet.pdf)** · **[Software](software/README.md)** · **[FPGA design](gateware/README.md)** · **[Firmware](firmware/README.md)** · **[Protocol](docs/protocol.md)** · **[Schematic](boards/v1.0.0/hardware/logic-boole-16_revC_schematic.pdf)**
+**[Quick start](boards/v1.0.1/docs/quick-start.pdf)** · **[Datasheet](boards/v1.0.1/docs/datasheet.pdf)** · **[Software](software/README.md)** · **[FPGA design](gateware/README.md)** · **[Firmware](firmware/README.md)** · **[Protocol](docs/protocol.md)** · **[Schematic](boards/v1.0.1/hardware/logic-boole-16_v1.0.1_schematic.pdf)**
 
 </div>
 
@@ -24,9 +24,12 @@ firmware, and the software for the computer. The picture is a render of the desi
 
 The version is printed on the back of the board. Each version keeps its own documents and design files in
 [boards/](boards/). The software, the FPGA design, the firmware and the [protocol](docs/protocol.md) are shared.
+The links on this page go to the newest version, V1.0.1. It has the copper of V1.0.0: what differs is in
+[boards/v1.0.1/](boards/v1.0.1/).
 
 | Version | On the back | Thresholds | Documents | Design files |
 |---|---|---|---|---|
+| **V1.0.1** (December 2026) | V1.0.1 · 2026 | 0.3 to 6 V | [Datasheet](boards/v1.0.1/docs/datasheet.pdf) · [Quick start](boards/v1.0.1/docs/quick-start.pdf) · [Schematic](boards/v1.0.1/hardware/logic-boole-16_v1.0.1_schematic.pdf) | [boards/v1.0.1/](boards/v1.0.1/) |
 | **V1.0.0** (November 2026) | REV C · 2026 | 0.3 to 3 V | [Datasheet](boards/v1.0.0/docs/datasheet.pdf) · [Quick start](boards/v1.0.0/docs/quick-start.pdf) · [Schematic](boards/v1.0.0/hardware/logic-boole-16_revC_schematic.pdf) | [boards/v1.0.0/](boards/v1.0.0/) |
 
 ## What it does
@@ -35,7 +38,7 @@ The version is printed on the back of the board. Each version keeps its own docu
 |---|---|
 | **16 channels at 200 MS/s** | Two pods of 8, a sample every 5 ns. Clocks up to 85 MHz are captured whole on every input |
 | **8 channels at 375 MS/s, 4 at 750 MS/s** | A second FPGA design takes fewer channels more often: a sample every 1.33 ns with four, and clocks up to 200 MHz captured whole on every input. It samples and streams, with no trigger |
-| **Two logic voltages in one capture** | A separate threshold for each pod, set from 0.3 V to 3 V |
+| **Two logic voltages in one capture** | A separate threshold for each pod, set from 0.3 V to 6 V (to 3 V on V1.0.0) |
 | **A trigger in the FPGA** | Edges, levels, pulses by their length and levels that have lasted, up to four stages in turn, with a trigger input and a trigger output on a header |
 | **Glitch filter and capture clock** | A filter for each channel up to 1.25 µs, and sampling on the circuit's own clock up to 50 MHz |
 | **Streams to the host** | Samples go over USB 3 as they are taken, not into a small buffer on the board. The longest capture so far is 600 million samples |
@@ -124,7 +127,7 @@ them, run through `sigrok-cli` if it is installed. When something does not work,
 support@nearfieldsupply.com, or open an issue at https://github.com/mgwalkerjr95/logic-boole-16/issues.
 
 > [!TIP]
-> The [quick start guide](boards/v1.0.0/docs/quick-start.pdf) goes from the box to a first capture on two pages: where the
+> The [quick start guide](boards/v1.0.1/docs/quick-start.pdf) goes from the box to a first capture on two pages: where the
 > cable and the probes go, and the steps in order. Connect ground first: join any pin of a pod's lower row to
 > your circuit's ground.
 
@@ -137,7 +140,7 @@ an agent.
 
 ## Specifications
 
-The [datasheet](boards/v1.0.0/docs/datasheet.pdf) has the full tables, the pins, the dimensions and the limits.
+The [datasheet](boards/v1.0.1/docs/datasheet.pdf) has the full tables, the pins, the dimensions and the limits.
 
 | Item | Value |
 |---|---|
@@ -145,7 +148,7 @@ The [datasheet](boards/v1.0.0/docs/datasheet.pdf) has the full tables, the pins,
 | Sample rate | 200 MS/s on 16 channels, or 200 MS/s divided by a whole number. With the fast FPGA design: 375 MS/s on 8 channels (a pod), 750 MS/s on 4 |
 | Fastest signal | Clocks up to 85 MHz and pulses down to 6 ns at 200 MS/s; clocks up to 200 MHz and pulses down to 2.5 ns at 750 MS/s |
 | Logic levels | 1.2 to 5 V. Captured so far: 3.3 V and 5 V logic |
-| Thresholds | 0.3 to 3.0 V in 0.764 mV steps, one for each pod |
+| Thresholds | One for each pod. V1.0.1: 0.3 to 6.0 V in 1.53 mV steps. V1.0.0: 0.3 to 3.0 V in 0.764 mV steps |
 | Inputs | 1 MΩ and 10 pF to ground, designed for ±25 V |
 | Streaming, run-length format | 16 channels at 200 MS/s, for signals that change in up to 96 million samples a second |
 | Streaming, raw format | 16 channels at 100 MS/s, any signal. At 200 MS/s, 892,928 samples. With the fast design, any signal: 4 channels at 750 MS/s, 8 at 375 or 16 at 187.5 |
@@ -160,14 +163,14 @@ The [datasheet](boards/v1.0.0/docs/datasheet.pdf) has the full tables, the pins,
 
 | Document | What is in it |
 |---|---|
-| [Quick start guide](boards/v1.0.0/docs/quick-start.pdf) | From the box to a first capture, on two pages |
-| [Datasheet](boards/v1.0.0/docs/datasheet.pdf) | Specifications, pins, dimensions, typical uses, what has been measured and the known limits |
+| [Quick start guide](boards/v1.0.1/docs/quick-start.pdf) | From the box to a first capture, on two pages |
+| [Datasheet](boards/v1.0.1/docs/datasheet.pdf) | Specifications, pins, dimensions, typical uses, what has been measured and the known limits |
 | [Software](software/README.md) | Every command, the triggers, file formats, the Python package, AI agents |
 | [FPGA design](gateware/README.md) | What the design does, simulating it, building it, and the published bitstream |
 | [Firmware](firmware/README.md) | Building the FX3's firmware, and where the firmware image comes from |
 | [Troubleshooting](docs/troubleshooting.md) | What to check when the board is not found, a channel shows nothing, or a capture overflows |
 | [Protocol](docs/protocol.md) | The USB requests, the FPGA's registers and the format of the sample stream |
-| [Schematic](boards/v1.0.0/hardware/logic-boole-16_revC_schematic.pdf) | Eight sheets, as a PDF |
+| [Schematic](boards/v1.0.1/hardware/logic-boole-16_v1.0.1_schematic.pdf) | Eight sheets, as a PDF |
 
 ## What is here
 
@@ -178,13 +181,13 @@ The [datasheet](boards/v1.0.0/docs/datasheet.pdf) has the full tables, the pins,
 | `gateware/` | The FPGA's design in Verilog, its simulation, and the script that builds it with ISE 14.7 |
 | `firmware/` | The FX3's firmware in C, built against Infineon's FX3 SDK |
 | `docs/` | The protocol, troubleshooting, and the pictures on this page |
-| `boards/` | A folder for each board version. What is in one: |
-| `boards/v1.0.0/docs/` | The quick start guide and the datasheet, each as a PDF and as the page it is printed from |
-| `boards/v1.0.0/hardware/kicad/` | The KiCad 10 project: schematic (8 sheets), board, design rules, and the symbols and two footprints that are not in KiCad's own libraries |
-| `boards/v1.0.0/hardware/bom.csv` | Parts list: maker's part numbers, LCSC numbers, alternatives, and price and stock on the date given |
-| `boards/v1.0.0/hardware/fabrication/` | Gerber and drill files (also zipped), and the parts list and placement file for JLCPCB |
-| `boards/v1.0.0/hardware/3d/` | 3D model of the assembled board |
-| `boards/v1.0.0/hardware/images/` | Renders of the [front](boards/v1.0.0/hardware/images/front.jpg) and the [back](boards/v1.0.0/hardware/images/back.jpg) |
+| `boards/` | A folder for each board version. What is in one, with V1.0.1 as the example: |
+| `boards/v1.0.1/docs/` | The quick start guide and the datasheet, each as a PDF and as the page it is printed from |
+| `boards/v1.0.1/hardware/kicad/` | The KiCad 10 project: schematic (8 sheets), board, design rules, and the symbols and two footprints that are not in KiCad's own libraries |
+| `boards/v1.0.1/hardware/bom.csv` | Parts list: maker's part numbers, LCSC numbers, alternatives, and price and stock on the date given |
+| `boards/v1.0.1/hardware/fabrication/` | Gerber and drill files (also zipped), and the parts list and placement file for JLCPCB |
+| `boards/v1.0.1/hardware/3d/` | 3D model of the assembled board |
+| `boards/v1.0.1/hardware/images/` | Renders of the [front](boards/v1.0.1/hardware/images/front.jpg) and the [back](boards/v1.0.1/hardware/images/back.jpg) |
 
 ## Changing it
 
@@ -192,7 +195,7 @@ The [datasheet](boards/v1.0.0/docs/datasheet.pdf) has the full tables, the pins,
   [software/README.md](software/README.md) says what is in each file.
 - **The FPGA's design** is simulated with Icarus Verilog (`sh gateware/sim.sh`) and built with ISE 14.7.
 - **The firmware** is one C file, built with `make` against Infineon's SDK.
-- **The hardware**: open `boards/v1.0.0/hardware/kicad/logic-boole-16.kicad_pro` in KiCad 10. The project carries its own
+- **The hardware**: open `boards/v1.0.1/hardware/kicad/logic-boole-16.kicad_pro` in KiCad 10. The project carries its own
   symbol and footprint libraries; everything else comes from the libraries KiCad installs.
 - `./logicboole load --gateware FILE.bin --firmware FILE.img` runs your build on the board, and
   `./logicboole selftest` then checks the path from the FPGA to the computer, every word compared. Nothing you
@@ -205,7 +208,7 @@ The [datasheet](boards/v1.0.0/docs/datasheet.pdf) has the full tables, the pins,
 
 <br>
 
-The fabrication files are the ones V1.0.0 (revision C) was made from at JLCPCB.
+The fabrication files in each version's folder are the ones that version was made from at JLCPCB.
 
 **Bare board**
 
@@ -219,7 +222,7 @@ The fabrication files are the ones V1.0.0 (revision C) was made from at JLCPCB.
 
 **Assembly**
 
-- Standard assembly, top side only. JLCPCB places 410 parts of 70 types.
+- Standard assembly, top side only. JLCPCB places 411 parts of 70 types on V1.0.1, and 410 of 70 on V1.0.0.
 - The FX3 (U12) is a BGA and needs X-ray inspection.
 - JLCPCB leaves two matched lines unticked, and the boards come without them unless they are ticked: J1, the
   USB-C receptacle, and U3 and U4, the TPS62A02P regulators.
@@ -228,7 +231,8 @@ The fabrication files are the ones V1.0.0 (revision C) was made from at JLCPCB.
 **By hand afterwards**
 
 - J8, the 40-pin stacking header, is not in JLCPCB's library. It is a SparkFun PRT-16764, soldered square to
-  the board after delivery.
+  the board after delivery. It is only needed on a Raspberry Pi: V1.0.1 boards are sold with it in the box, not
+  soldered.
 - On a Raspberry Pi the board sits on four M2.5 × 16 mm spacers, held by eight M2.5 × 6 mm screws, which leaves
   room for the Pi 5's Active Cooler. Spacers and screws are not part of the board.
 
@@ -239,9 +243,9 @@ The fabrication files are the ones V1.0.0 (revision C) was made from at JLCPCB.
 
 <br>
 
-- **Comparators.** U15 to U18, on pod A, are MX3502S; U19 to U22, on pod B, are TLV3502AIDR. The two parts are
-  pin-compatible and either fits all eight positions. JLCPCB draws them a quarter turn apart, so check their
-  rotation in the placement preview after changing one.
+- **Comparators.** U15 to U18, on pod A, are MX3502S. U19 to U22, on pod B, are MX3502S on V1.0.1 and
+  TLV3502AIDR on V1.0.0. The two parts are pin-compatible and either fits all eight positions. JLCPCB draws
+  them a quarter turn apart, so check their rotation in the placement preview after changing one.
 - **Positions left empty.** U13 takes an SPI flash and J3 a header for the FX3's serial port. They and a few
   resistors are marked "not fitted" in the parts list.
 - **Programming connectors.** J2 (FX3) and J4 (FPGA) are Tag-Connect TC2050 footprints for the TC2050-IDC cable.
@@ -283,7 +287,7 @@ under the host software's:
   Infineon's SDK. It is a file of the [firmware-3 release](https://github.com/mgwalkerjr95/logic-boole-16/releases/tag/firmware-3), for use on a Logic Boole 16; the host software
   downloads it from there once. [firmware/README.md](firmware/README.md) says how to build it yourself.
 
-The fonts in `boards/v1.0.0/docs/datasheet/fonts/` are other people's work, each under the SIL Open Font License:
-[their README](boards/v1.0.0/docs/datasheet/fonts/README.md).
+The fonts in each version's `docs/datasheet/fonts/` are other people's work, each under the SIL Open Font License:
+[their README](boards/v1.0.1/docs/datasheet/fonts/README.md).
 
 The name Logic Boole and its logo are not part of the licenses.

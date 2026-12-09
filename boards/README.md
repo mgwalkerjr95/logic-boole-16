@@ -6,6 +6,7 @@ that carry its mark, and does not change when a later version comes.
 | Version | On the back | Built | Thresholds | Folder |
 |---|---|---|---|---|
 | V1.0.0 | REV C · 2026 | November 2026, five boards | 0.3 to 3 V | [v1.0.0/](v1.0.0/) |
+| V1.0.1 | V1.0.1 · 2026 | December 2026, 30 boards | 0.3 to 6 V | [v1.0.1/](v1.0.1/) |
 
 Each folder has the same two parts:
 
