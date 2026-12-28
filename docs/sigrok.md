@@ -32,7 +32,7 @@ needed. The first start fetches the board's firmware, so be online that once.
 
     [ "$(uname -m)" = arm64 ] && chip=apple-silicon || chip=intel
     curl -L -o /tmp/lb16.zip \
-        https://github.com/mgwalkerjr95/logic-boole-16-sigrok/releases/download/v1/PulseView-LB16-1-macos-$chip.zip
+        https://github.com/mgwalkerjr95/logic-boole-16-sigrok/releases/download/v2/PulseView-LB16-2-macos-$chip.zip
     ditto -x -k /tmp/lb16.zip /Applications
     open /Applications/PulseView-LB16.app
 
@@ -45,9 +45,9 @@ first time: go to System Settings > Privacy & Security, and choose Open Anyway.)
 
 **Linux** (64-bit; Debian 12, Ubuntu 22.04, Raspberry Pi OS "Bookworm" or anything newer):
 
-    base=https://github.com/mgwalkerjr95/logic-boole-16-sigrok/releases/download/v1
-    curl -L -o pulseview-lb16 $base/PulseView-LB16-1-linux-$(uname -m).AppImage
-    curl -L -o sigrok-cli-lb16 $base/sigrok-cli-LB16-1-linux-$(uname -m).AppImage
+    base=https://github.com/mgwalkerjr95/logic-boole-16-sigrok/releases/download/v2
+    curl -L -o pulseview-lb16 $base/PulseView-LB16-2-linux-$(uname -m).AppImage
+    curl -L -o sigrok-cli-lb16 $base/sigrok-cli-LB16-2-linux-$(uname -m).AppImage
     chmod +x pulseview-lb16 sigrok-cli-lb16
 
     # let your user open the board, once
