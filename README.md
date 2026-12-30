@@ -9,7 +9,7 @@ It runs from one USB-C cable on a computer, or sits on a Raspberry Pi 4 or 5 as 
 <a href="https://nearfieldsupply.com/go/gh-readme-photo"><img src="docs/images/board_photo.jpg" width="49%" alt="Photo of the Logic Boole 16, board V1.0.1, from above: the Spartan-6 FPGA in the middle, USB-C on the right and the two 16-pin pod connectors at the front"></a>
 <a href="https://nearfieldsupply.com/go/gh-readme-photo"><img src="docs/images/on_pi_photo.jpg" width="49%" alt="Photo of the Logic Boole 16 mounted on a Raspberry Pi 5 and held in a hand, with its USB-C cable plugged in"></a>
 
-**[Buy an assembled Logic Boole 16 for $114](https://nearfieldsupply.com/go/gh-readme)** · Ships from Texas to the US and Japan
+**[Buy an assembled Logic Boole 16](https://nearfieldsupply.com/go/gh-readme)** · Ships from Texas to the US
 
 [![Hardware: CERN-OHL-S v2](https://img.shields.io/badge/hardware-CERN--OHL--S_v2-46553a?labelColor=20231c)](LICENSE)
 [![Software: GPL-3.0-or-later](https://img.shields.io/badge/software-GPL--3.0--or--later-46553a?labelColor=20231c)](software/LICENSE)
@@ -54,7 +54,7 @@ Decoding through MCP needs `sigrok-cli`. With no board yet, `logicboole --fake m
 [check its pin assignments against the real SPI trace](https://nearfieldsupply.com/guides/ai-hardware-debugging/).
 [software/README.md](software/README.md#with-an-ai-agent) has the set-up for other agents.
 
-**[Get a board for your agent](https://nearfieldsupply.com/go/gh-readme-agent)**: $114, assembled, in stock.
+**[Get an assembled board for your agent](https://nearfieldsupply.com/go/gh-readme-agent)**
 
 ## Raspberry Pi HAT+: a logic analyzer on a Pi 4 or 5
 
@@ -273,7 +273,7 @@ The [datasheet](boards/v1.0.1/docs/datasheet.pdf) has the full tables, the pins,
 ## Making boards
 
 Everything needed to make one is here. To skip the ordering and the BGA assembly,
-[buy one assembled for $114](https://nearfieldsupply.com/go/gh-readme-build).
+[buy one assembled](https://nearfieldsupply.com/go/gh-readme-build).
 
 <details>
 <summary><b>Having boards made</b>: the stack-up, what the assembler places, and what is soldered by hand</summary>
